@@ -1,0 +1,58 @@
+# Provisioned by Mergehand at .forgejo/workflows/mergehand-runner.yml in your private mergehand-runner-<id> repository. (Process mode without Docker)
+name: Mergehand CI Runner
+
+on:
+  workflow_dispatch:
+    inputs:
+      idle_minutes:
+        description: Idle shutdown timeout in minutes
+        required: false
+        type: string
+        default: '20'
+
+concurrency:
+  group: mergehand-ci-runner-a1b2c3d4-main
+  cancel-in-progress: false
+
+jobs:
+  runner:
+    runs-on: docker
+    timeout-minutes: 360
+    container:
+      image: 'registry.mergehand.com/mergehand-ci-runner:latest'
+      options: --cap-add NET_ADMIN
+    env:
+      MERGEHAND_SERVER_URL: 'wss://app.mergehand.com/api/runner'
+      MERGEHAND_RUNNER_NAME: 'main'
+      MERGEHAND_RUNNER_MODE: process
+      MERGEHAND_IDLE_EXIT_MIN: ${{ inputs.idle_minutes || github.event.inputs.idle_minutes || '20' }}
+      MERGEHAND_JOB_DEADLINE_MIN: '360'
+      MERGEHAND_PERSIST_DIR: ${{ github.workspace }}/.mh-persist
+      MERGEHAND_CI_IMAGE: 'registry.mergehand.com/mergehand-ci-runner:latest'
+      MERGEHAND_RUNNER_TOKEN: ${{ secrets.MERGEHAND_RUNNER_TOKEN }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      CURSOR_API_KEY: ${{ secrets.CURSOR_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
+      GOOGLE_GENAI_USE_VERTEXAI: ${{ secrets.GOOGLE_GENAI_USE_VERTEXAI }}
+      GOOGLE_CLOUD_PROJECT: ${{ secrets.GOOGLE_CLOUD_PROJECT }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+    steps:
+      - name: Restore runner cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: ${{ github.workspace }}/.mh-persist
+          key: mergehand-a1b2c3d4-main-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            mergehand-a1b2c3d4-main-
+      - name: Run Mergehand runner
+        run: /usr/local/lib/mergehand/node /app/index.js
+      - name: Save runner cache
+        if: always()
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ github.workspace }}/.mh-persist
+          key: mergehand-a1b2c3d4-main-${{ github.run_id }}-${{ github.run_attempt }}

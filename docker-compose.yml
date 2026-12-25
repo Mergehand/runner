@@ -1,0 +1,68 @@
+# Mergehand runner — production Docker Compose template (https://mergehand.com/runner-setup)
+# Download pre-filled with the current image tag and pairing code in app.mergehand.com (My account -> My runner), then run:
+#   docker compose up -d
+#   docker compose exec runner mergehand-runner login anthropic | google | openai
+# Re-pair a running runner:
+#   docker compose exec runner mergehand-runner pair <code>
+name: mergehand-runner-${RUNNER_NAME:-prod}
+
+services:
+  runner:
+    image: ${MERGEHAND_RUNNER_IMAGE:?Download pre-filled docker-compose.yml in app.mergehand.com (My account -> My runner) or set MERGEHAND_RUNNER_IMAGE in .env}
+    container_name: mergehand-runner-${RUNNER_NAME:-prod}
+    env_file:
+      # Optional: MERGEHAND_RUNNER_UPDATE, MERGEHAND_RUN_MEMORY, MERGEHAND_RUN_CPUS, DOCKER_SOCKET, LOG_LEVEL
+      - path: .env
+        required: false
+      # Optional: RUNNER_CLAUDE_AUTH=oauth-token|api-key with token or key (not needed for `login`)
+      # Optional: RUNNER_GEMINI_AUTH=api-key with GEMINI_API_KEY=... (or Vertex AI GOOGLE_GENAI_USE_VERTEXAI=true + GOOGLE_API_KEY; not needed for `login`)
+      # Optional: RUNNER_CURSOR_AUTH=api-key (the only method) with CURSOR_API_KEY=... for Cursor CLI
+      # Optional: RUNNER_OPENAI_AUTH=api-key with OPENAI_API_KEY=... for Codex CLI (not needed for `login openai`)
+      - path: runner.env
+        required: false
+    environment:
+      MERGEHAND_SERVER_URL: wss://app.mergehand.com/api/runner
+      MERGEHAND_PAIR_CODE: ${MERGEHAND_PAIR_CODE:-}
+      MERGEHAND_RUNNER_NAME: ${RUNNER_NAME:-prod}
+      HOST_GEMINI_HOME: mergehand-runner-${RUNNER_NAME:-prod}-gemini
+      HOST_CURSOR_HOME: mergehand-runner-${RUNNER_NAME:-prod}-cursor
+      HOST_OPENAI_HOME: mergehand-runner-${RUNNER_NAME:-prod}-codex
+    volumes:
+      # Docker Desktop + WSL2: the runner switches to the socket of the Docker Desktop VM on its own
+      - ${DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+      - state:/state
+      - data:/data
+      - repos:/repos:ro
+      # Mounted so Compose creates them and `docker compose down -v` removes all runner data together
+      - repos-cr:/mnt/repos-cr
+      - claude:/mnt/claude
+      - gemini:/mnt/gemini
+      - cursor:/mnt/cursor
+      - codex:/mnt/codex
+      - cache:/mnt/cache
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+volumes:
+  state:
+    name: mergehand-runner-${RUNNER_NAME:-prod}-state
+  data:
+    name: mergehand-runner-${RUNNER_NAME:-prod}-data
+  repos:
+    name: mergehand-runner-${RUNNER_NAME:-prod}-repos
+  repos-cr:
+    name: mergehand-runner-${RUNNER_NAME:-prod}-repos-cr
+  claude:
+    name: mergehand-runner-${RUNNER_NAME:-prod}-claude
+  gemini:
+    name: mergehand-runner-${RUNNER_NAME:-prod}-gemini
+  cursor:
+    name: mergehand-runner-${RUNNER_NAME:-prod}-cursor
+  codex:
+    name: mergehand-runner-${RUNNER_NAME:-prod}-codex
+  cache:
+    name: mergehand-runner-${RUNNER_NAME:-prod}-cache

@@ -1,0 +1,210 @@
+# Provisioned by Mergehand at .gitlab-ci.yml in your private mergehand-runner-<id> repository.
+# Mergehand CI runner with Docker: the runner, its agent containers and gate services run in the docker:dind service,
+# which needs a GitLab runner that allows privileged services (GitLab.com hosted runners do).
+# Configure CI/CD variables in GitLab Settings -> CI/CD -> Variables:
+#   MERGEHAND_RUNNER_TOKEN (required, masked)
+#   and your AI key: ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, CURSOR_API_KEY, GEMINI_API_KEY, or OPENAI_API_KEY
+# Keep the Container Registry of this project enabled (Settings -> General -> Visibility, project features, permissions):
+# the runner keeps built project images there for the next jobs.
+
+mergehand-runner:
+  image: docker:27-cli
+  services:
+    - name: docker:27-dind
+  resource_group: mergehand-ci-runner-a1b2c3d4-main
+  # the runner stops taking new work 120 minutes into the job and exits once idle,
+  # at 150 minutes even with work running; the remaining time is for saving the runner volumes and the cache
+  timeout: 3h
+  variables:
+    GIT_STRATEGY: none
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+    DOCKER_TLS_VERIFY: '1'
+    DOCKER_CERT_PATH: /certs/client
+    RUNNER_AFTER_SCRIPT_TIMEOUT: 30m
+    MH_PERSIST: '$CI_PROJECT_DIR/.mh-persist'
+    MH_VOL: 'mergehand-runner-ci-a1b2c3d4-main'
+    MERGEHAND_SERVER_URL: 'wss://app.mergehand.com/api/runner'
+    MERGEHAND_RUNNER_NAME: 'main'
+    MERGEHAND_RUNNER_IMAGE: ''
+    MERGEHAND_RUNNER_UPDATE: '0'
+    MERGEHAND_JOB_DEADLINE_MIN: '150'
+    MERGEHAND_IMAGE_SCOPE: 'a1b2c3d4-main'
+    HOST_RUNNER_DIR: 'mergehand-runner-ci-a1b2c3d4-main-data'
+    HOST_REPOS_DIR: 'mergehand-runner-ci-a1b2c3d4-main-repos'
+    HOST_CR_REPOS_DIR: 'mergehand-runner-ci-a1b2c3d4-main-repos-cr'
+    HOST_CLAUDE_HOME: 'mergehand-runner-ci-a1b2c3d4-main-claude'
+    HOST_GEMINI_HOME: 'mergehand-runner-ci-a1b2c3d4-main-gemini'
+    HOST_CURSOR_HOME: 'mergehand-runner-ci-a1b2c3d4-main-cursor'
+    HOST_OPENAI_HOME: 'mergehand-runner-ci-a1b2c3d4-main-codex'
+    HOST_CACHE_DIR: 'mergehand-runner-ci-a1b2c3d4-main-cache'
+  cache:
+    key: mergehand-a1b2c3d4-main
+    paths:
+      - .mh-persist
+    policy: pull-push
+    when: always
+  rules:
+    - if: '$MERGEHAND_CI_JOB == "mergehand-runner"'
+    - if: '$CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "trigger" || $CI_PIPELINE_SOURCE == "web"'
+  script:
+    - |
+      set -eu
+      MERGEHAND_JOB_STARTED_AT=$(date +%s)
+      export MERGEHAND_JOB_STARTED_AT
+      rm -f "$CI_PROJECT_DIR/.mh-ran" "$CI_PROJECT_DIR/.mh-saved" "$CI_PROJECT_DIR/.mh-runner-image"
+      if [ -z "${MERGEHAND_RUNNER_TOKEN:-}" ]; then
+        echo "ERROR: Missing the MERGEHAND_RUNNER_TOKEN CI/CD variable - in Mergehand go to My account -> My runner -> Connect runner"
+        exit 1
+      fi
+      # Docker of the docker:dind service; it starts only on GitLab runners that allow privileged services
+      i=0
+      until docker info >/dev/null 2>&1; do
+        i=$((i + 1))
+        if [ "$i" -ge 60 ]; then
+          echo "ERROR: Docker of the docker:dind service is not reachable - the GitLab runner must allow privileged services (GitLab.com hosted runners do)"
+          exit 1
+        fi
+        sleep 2
+      done
+      img="${MERGEHAND_RUNNER_IMAGE:-}"
+      if [ -z "$img" ]; then
+        # the runner image in the version of the Mergehand server; the token goes through stdin, not the command line
+        command -v curl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || apk add --no-cache --quiet curl jq >/dev/null
+        api="$(printf '%s' "$MERGEHAND_SERVER_URL" | sed -e 's#^wss:#https:#' -e 's#^ws:#http:#' -e 's#/*$##' -e 's#/api/runner$##')/api/runner/version"
+        img=$(printf 'header = "Authorization: Bearer %s"\n' "$MERGEHAND_RUNNER_TOKEN" | curl -fsS --retry 3 --max-time 30 -K - "$api" | jq -r '.image // empty') || img=""
+      fi
+      case "$img" in
+        ''|-*|*[!A-Za-z0-9._/:@-]*)
+          echo "ERROR: Mergehand did not provide a runner image for this job"
+          exit 1 ;;
+      esac
+      MH_RUNNER_IMAGE="$img"
+      printf '%s\n' "$MH_RUNNER_IMAGE" > "$CI_PROJECT_DIR/.mh-runner-image"
+      docker pull --quiet "$MH_RUNNER_IMAGE"
+      mkdir -p "$MH_PERSIST"
+      # restore the runner volumes from the archives of the GitLab cache
+      cid=$(docker create --network none --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges \
+        -v "${MH_VOL}-claude:/mh/home/.claude" \
+        -v "${MH_VOL}-gemini:/mh/home/.gemini" \
+        -v "${MH_VOL}-cursor:/mh/home/.cursor" \
+        -v "${MH_VOL}-codex:/mh/home/.codex" \
+        -v "${MH_VOL}-cache:/mh/cache" \
+        -v "${MH_VOL}-repos:/mh/repos" \
+        --entrypoint node "$MH_RUNNER_IMAGE" /app/ci-persist.js restore)
+      docker cp "$MH_PERSIST/." "$cid:/persist"
+      rc=0
+      docker start -a "$cid" || rc=$?
+      docker rm -f "$cid" >/dev/null 2>&1 || true
+      if [ "$rc" -ne 0 ]; then echo "ERROR: restoring the runner volumes failed"; exit "$rc"; fi
+      # the Container Registry of this project keeps built project images for the next jobs
+      MERGEHAND_CI_REGISTRY="${CI_REGISTRY_IMAGE:-}"
+      MERGEHAND_CI_REGISTRY_USER="${CI_REGISTRY_USER:-}"
+      MERGEHAND_CI_REGISTRY_TOKEN="${CI_JOB_TOKEN:-}"
+      # the pipeline variable MERGEHAND_CI_JOB selects this job; the runner gets 1 (a CI job with Docker)
+      MERGEHAND_CI_JOB=1
+      MERGEHAND_IDLE_EXIT_MIN="${idle_minutes:-20}"
+      case "$MERGEHAND_IDLE_EXIT_MIN" in ''|*[!0-9]*) MERGEHAND_IDLE_EXIT_MIN='20' ;; esac
+      export MERGEHAND_CI_REGISTRY MERGEHAND_CI_REGISTRY_USER MERGEHAND_CI_REGISTRY_TOKEN MERGEHAND_CI_JOB MERGEHAND_IDLE_EXIT_MIN
+      touch "$CI_PROJECT_DIR/.mh-ran"
+      run_rc=0
+      docker run --rm --name "$MH_VOL" \
+        -v /var/run/docker.sock:/var/run/docker.sock \
+        -v "${MH_VOL}-state:/state" \
+        -v "${MH_VOL}-data:/data" \
+        -v "${MH_VOL}-repos:/repos:ro" \
+        -v "${MH_VOL}-repos-cr:/mnt/repos-cr" \
+        -v "${MH_VOL}-claude:/mnt/claude" \
+        -v "${MH_VOL}-gemini:/mnt/gemini" \
+        -v "${MH_VOL}-cursor:/mnt/cursor" \
+        -v "${MH_VOL}-codex:/mnt/codex" \
+        -v "${MH_VOL}-cache:/mnt/cache" \
+        -e MERGEHAND_SERVER_URL \
+        -e MERGEHAND_RUNNER_NAME \
+        -e MERGEHAND_RUNNER_TOKEN \
+        -e MERGEHAND_CI_JOB \
+        -e MERGEHAND_RUNNER_UPDATE \
+        -e MERGEHAND_IDLE_EXIT_MIN \
+        -e MERGEHAND_JOB_DEADLINE_MIN \
+        -e MERGEHAND_JOB_STARTED_AT \
+        -e MERGEHAND_IMAGE_SCOPE \
+        -e MERGEHAND_CI_REGISTRY \
+        -e MERGEHAND_CI_REGISTRY_USER \
+        -e MERGEHAND_CI_REGISTRY_TOKEN \
+        -e HOST_RUNNER_DIR \
+        -e HOST_REPOS_DIR \
+        -e HOST_CR_REPOS_DIR \
+        -e HOST_CLAUDE_HOME \
+        -e HOST_GEMINI_HOME \
+        -e HOST_CURSOR_HOME \
+        -e HOST_OPENAI_HOME \
+        -e HOST_CACHE_DIR \
+        -e ANTHROPIC_API_KEY \
+        -e CLAUDE_CODE_OAUTH_TOKEN \
+        -e CURSOR_API_KEY \
+        -e GEMINI_API_KEY \
+        -e GOOGLE_API_KEY \
+        -e GOOGLE_GENAI_USE_VERTEXAI \
+        -e GOOGLE_CLOUD_PROJECT \
+        -e OPENAI_API_KEY \
+        "$MH_RUNNER_IMAGE" || run_rc=$?
+      # save the runner volumes for the GitLab cache
+      set +e
+      docker stop -t 30 "$MH_VOL" >/dev/null 2>&1 || true
+      ids=$( {
+        docker ps -q --filter "label=mergehand.runner=$MERGEHAND_RUNNER_NAME"
+        for s in claude gemini cursor codex cache repos; do docker ps -q --filter "volume=${MH_VOL}-$s"; done
+      } | sort -u)
+      if [ -n "$ids" ]; then
+        echo "Stopping $(printf '%s\n' "$ids" | wc -l) runner containers before saving the volumes"
+        printf '%s\n' "$ids" | xargs docker stop -t 30 >/dev/null || echo "WARNING: some runner containers did not stop - saving the volumes anyway"
+      fi
+      cid=$(docker create --network none --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges \
+        -v "${MH_VOL}-claude:/mh/home/.claude" \
+        -v "${MH_VOL}-gemini:/mh/home/.gemini" \
+        -v "${MH_VOL}-cursor:/mh/home/.cursor" \
+        -v "${MH_VOL}-codex:/mh/home/.codex" \
+        -v "${MH_VOL}-cache:/mh/cache" \
+        -v "${MH_VOL}-repos:/mh/repos" \
+        --entrypoint node "$MH_RUNNER_IMAGE" /app/ci-persist.js save)
+      docker cp "$MH_PERSIST/." "$cid:/persist"
+      rc=0
+      docker start -a "$cid" || rc=$?
+      if [ "$rc" -eq 0 ]; then
+        rm -rf "$MH_PERSIST.new" && mkdir -p "$MH_PERSIST.new"
+        if docker cp "$cid:/persist/." "$MH_PERSIST.new"; then rm -rf "$MH_PERSIST" && mv "$MH_PERSIST.new" "$MH_PERSIST"; else rc=1; fi
+      fi
+      docker rm -f "$cid" >/dev/null 2>&1 || true
+      if [ "$rc" -eq 0 ]; then touch "$CI_PROJECT_DIR/.mh-saved"; else echo "WARNING: saving the runner volumes failed - the cache keeps the restored archives"; fi
+      exit "$run_rc"
+  after_script:
+    - |
+      if [ -f "$CI_PROJECT_DIR/.mh-ran" ] && [ ! -f "$CI_PROJECT_DIR/.mh-saved" ] && [ -s "$CI_PROJECT_DIR/.mh-runner-image" ]; then
+        MH_RUNNER_IMAGE=$(cat "$CI_PROJECT_DIR/.mh-runner-image")
+        docker stop -t 30 "$MH_VOL" >/dev/null 2>&1 || true
+        ids=$( {
+          docker ps -q --filter "label=mergehand.runner=$MERGEHAND_RUNNER_NAME"
+          for s in claude gemini cursor codex cache repos; do docker ps -q --filter "volume=${MH_VOL}-$s"; done
+        } | sort -u)
+        if [ -n "$ids" ]; then
+          echo "Stopping $(printf '%s\n' "$ids" | wc -l) runner containers before saving the volumes"
+          printf '%s\n' "$ids" | xargs docker stop -t 30 >/dev/null || echo "WARNING: some runner containers did not stop - saving the volumes anyway"
+        fi
+        cid=$(docker create --network none --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETUID --cap-add SETGID --security-opt no-new-privileges \
+          -v "${MH_VOL}-claude:/mh/home/.claude" \
+          -v "${MH_VOL}-gemini:/mh/home/.gemini" \
+          -v "${MH_VOL}-cursor:/mh/home/.cursor" \
+          -v "${MH_VOL}-codex:/mh/home/.codex" \
+          -v "${MH_VOL}-cache:/mh/cache" \
+          -v "${MH_VOL}-repos:/mh/repos" \
+          --entrypoint node "$MH_RUNNER_IMAGE" /app/ci-persist.js save)
+        docker cp "$MH_PERSIST/." "$cid:/persist"
+        rc=0
+        docker start -a "$cid" || rc=$?
+        if [ "$rc" -eq 0 ]; then
+          rm -rf "$MH_PERSIST.new" && mkdir -p "$MH_PERSIST.new"
+          if docker cp "$cid:/persist/." "$MH_PERSIST.new"; then rm -rf "$MH_PERSIST" && mv "$MH_PERSIST.new" "$MH_PERSIST"; else rc=1; fi
+        fi
+        docker rm -f "$cid" >/dev/null 2>&1 || true
+        if [ "$rc" -eq 0 ]; then touch "$CI_PROJECT_DIR/.mh-saved"; else echo "WARNING: saving the runner volumes failed - the cache keeps the restored archives"; fi
+      fi
