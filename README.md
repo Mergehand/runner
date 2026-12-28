@@ -60,7 +60,7 @@ Each member uses their own runner paired with their own AI sign-in or API key.
 
 ### 1. Start and pair the runner
 
-In [app.mergehand.com](https://app.mergehand.com), open **My account → My runner → Docker on your machine** and download `docker-compose.yml` into an empty directory (pre-filled with the current `MERGEHAND_RUNNER_IMAGE` tag and a one-time `MERGEHAND_PAIR_CODE`):
+In [app.mergehand.com](https://app.mergehand.com), open **My account → My runner → Local Docker** and download `docker-compose.yml` into an empty directory (pre-filled with the current `MERGEHAND_RUNNER_IMAGE` tag and a one-time `MERGEHAND_PAIR_CODE`):
 
 ```sh
 mkdir mergehand-runner && cd mergehand-runner
