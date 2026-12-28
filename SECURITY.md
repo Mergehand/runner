@@ -56,7 +56,7 @@ In **Forgejo Actions process mode** (when `forgejo-runner` has no Docker), the a
 
 - **During runs:** The server sends structured run descriptions. On a Docker runner, the commands in them run only inside containers, never directly on the host. The runner resolves every path under its own directories and refuses a path outside them, the host network and a fixed list of variables reserved for hardening the run.
 - **Automatic self-update (default):** On server upgrades, a Docker runner pulls the new `mergehand-runner:<version>` tag **only from the same registry and repository** it is currently running from (any foreign registry or repository is rejected).
-- **Image signing:** Container image signing is not implemented yet.
+- **Image signing:** Before the update the runner verifies the signature of the new image with the public key it carries inside and pulls exactly the signed digest. The private key is not on the Mergehand server. Without a valid signature the runner stays on its current version. The first installation and a manual update are not covered: `docker compose` pulls the image without checking the signature.
 - **Manual updates:** Set `MERGEHAND_RUNNER_UPDATE=0` (and `MERGEHAND_RUNNER_IMAGE=registry.mergehand.com/mergehand-runner:<version-or-digest>`) in `.env` next to `docker-compose.yml`, then run `docker compose up -d runner`. CI pipeline runners always run with `MERGEHAND_RUNNER_UPDATE=0`.
 
 ---
