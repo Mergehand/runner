@@ -32,7 +32,7 @@ Production deployment templates, CI pipeline workflow definitions, and security 
 | **Custom project image & check services** | Full Docker support on GitHub, GitLab, Bitbucket, and Forgejo (Docker mode); skipped only in Forgejo process mode | Full support (custom project Docker image + database/cache containers) |
 | **Availability** | Wakes automatically on demand when work is queued; shuts down after inactivity | Always connected while your machine is running; work waits in queue when offline |
 | **Host Docker socket** | Scoped to the CI job VM (or `docker:dind` service) | Mounts `/var/run/docker.sock` on that host (root-equivalent — use a dedicated machine or VM) |
-| **Private network access** | Reaches what your CI runner can reach | Reaches self-hosted GitLab, Forgejo, Jira Data Center, or private registries on your network |
+| **Private network access** | Reaches what your CI runner can reach | Reaches repositories on your own GitLab or Forgejo, private registries, and internal services on your network |
 
 Each member uses their own runner paired with their own AI sign-in or API key.
 
